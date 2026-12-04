@@ -8,6 +8,8 @@ import shutil
 
 from .config import DEFAULT_WATCHLIST, ROOT, Settings, load_watchlist
 from .storage import Store, pack
+from .market import now_utc
+from . import paper
 from .web import serve
 from .worker import dashboard_snapshot, run_analysis
 
@@ -21,6 +23,8 @@ def write_json(destination, value):
 
 
 def licensed_in(snapshot):
+    if any(order["status"] == "Filled" for order in snapshot.get("paper", {}).get("orders", [])):
+        return True
     return any(signal["source_id"] == "massive" for signal in snapshot["signals"]) or any(
         (asset.get("prices") or {}).get("source_id") == "massive"
         or any(name.startswith(("Company news", "Industry peer news", "Structured company guidance",
@@ -36,6 +40,9 @@ def main():
     parser.add_argument("--watchlist", type=Path, default=DEFAULT_WATCHLIST)
     commands = parser.add_subparsers(dest="command", required=True)
     analyze = commands.add_parser("analyze", help="Run due checks and evaluate prior patterns.")
+    analyze.add_argument("--paper-side", choices=("buy", "sell"))
+    analyze.add_argument("--paper-symbol", default="TTWO")
+    analyze.add_argument("--paper-id")
     analyze.add_argument("--force", action="store_true")
     analyze.add_argument("--offline", action="store_true", help="Use only bundled CC0 prices.")
     analyze.add_argument("--sync-config", action="store_true", help="Apply the repo watchlist to persistent state.")
@@ -85,6 +92,13 @@ def main():
 
     if args.sync_config:
         store.write_watchlist(entries)
+    if args.paper_side:
+        if args.offline or not args.paper_id:
+            parser.error("Paper orders require a unique ID and online mode.")
+        try:
+            paper.queue(store, args.paper_id, args.paper_symbol, args.paper_side, now_utc())
+        except ValueError as error:
+            parser.error(str(error))
     result = run_analysis(store, settings, force=args.force, offline=args.offline)
     if args.snapshot:
         write_json(args.snapshot, dashboard_snapshot(store, settings))

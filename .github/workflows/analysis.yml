@@ -17,6 +17,16 @@ on:
         default: true
         type: boolean
 
+      paper_side:
+        description: Optional one-share paper order
+        type: choice
+        options: [none, buy, sell]
+        default: none
+      paper_symbol:
+        description: Ticker for the paper order
+        default: TTWO
+        type: string
+
 permissions:
   contents: write
 
@@ -72,11 +82,16 @@ jobs:
           SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
           SIGNAL_WEBHOOK_URL: ${{ secrets.SIGNAL_WEBHOOK_URL }}
           SIGNAL_WEBHOOK_TOKEN: ${{ secrets.SIGNAL_WEBHOOK_TOKEN }}
+          PAPER_SIDE: ${{ inputs.paper_side }}
+          PAPER_SYMBOL: ${{ inputs.paper_symbol }}
           FORCE_CHECK: ${{ github.event_name == 'push' || inputs.force == true }}
         run: |
           set -euo pipefail
           args=()
           if [[ "$FORCE_CHECK" == true ]]; then args+=(--force); fi
+          if [[ "$PAPER_SIDE" == buy || "$PAPER_SIDE" == sell ]]; then
+            args+=(--paper-side "$PAPER_SIDE" --paper-symbol "$PAPER_SYMBOL" --paper-id "$GITHUB_RUN_ID")
+          fi
           status=0
           python -m signaldesk --db "$LIVE_DIR/live.sqlite" analyze --sync-config "${args[@]}" \
             --snapshot "$LIVE_DIR/snapshot.json" --backup "$LIVE_DIR/signaldesk.sqlite" || status=$?

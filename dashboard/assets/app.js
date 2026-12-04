@@ -66,7 +66,7 @@ async function reload(force=false) {
   loading = true;
   try {
     const next = await client.state();
-    const compare = JSON.stringify([next.watchlist,next.assets,next.runs,next.activity,next.signals.length]);
+    const compare = JSON.stringify([next.watchlist,next.assets,next.runs,next.activity,next.signals.length,next.paper]);
     state = next;
     if (force || compare !== signature || route() === "activity") {
       signature = compare;

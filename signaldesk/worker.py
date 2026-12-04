@@ -6,6 +6,7 @@ import fcntl
 import logging
 from urllib.parse import urlsplit
 
+from . import paper
 from .assessment import VERSION, assess, feature_vector, model_probability
 from .config import ARCHIVE_NAMES
 from .fundamentals import parse_stamp, research
@@ -261,6 +262,7 @@ def run_analysis(store, settings, force=False, offline=False, symbol=None, clock
                     processed += int(success)
                     errors += int(not success)
             if not offline:
+                paper.refresh(store, settings, clock())
                 deliver_alerts(store, settings, clock())
         except Exception as error:
             errors += 1
@@ -275,6 +277,7 @@ def run_analysis(store, settings, force=False, offline=False, symbol=None, clock
 def dashboard_snapshot(store, settings, clock=now_utc):
     now = clock()
     snapshot = store.snapshot()
+    snapshot["paper"] = {**paper.view(store), "feed_configured": bool(settings.massive_key)}
     checks = [due_at(entry, settings.scheduler == "github") or now
               for entry in snapshot["watchlist"] if entry["enabled"]]
     latest = latest_complete_session(now, settings.eod_lag)

@@ -84,3 +84,11 @@ The test suite covers daily session boundaries, calculation and chronology, evid
 The source lives in `signaldesk/`, with the provider adapters, research engine, technical calculations, assessment model, SQLite store, and scheduler in separate modules. `dashboard/` holds the shared local and Pages frontend. `.github/workflows/` contains independent test, analysis, and Pages workflows. Review runs and data coverage from the **Activity** page. Back up the database before moving an instance. Copy the backup onto the new host and set `SIGNALDESK_DB` to that path.
 
 For a current-price connection, verify an actual completed session in **Price action**, a correct dataset date and source, and the intended entitlement in **Source coverage**. Confirm webhook receipt at a test receiver before depending on it. The webhook and entitlement-specific APIs require operator configuration.
+
+### Forward paper orders
+
+Use **Actions → Analyze watchlist → Run workflow**, choose `paper_side` of `buy` or `sell` and set `paper_symbol`. Each order represents one virtual share. The idempotency key is the GitHub run ID. The first eligible regular-session quote after submission supplies the simulated fill price. Buys use the ask and sells use the bid. The worker polls on its normal schedule, so processing can occur after the quote's timestamp. This mode uses virtual cash, with long positions only, no fees, and modeled fills at the quoted price.
+
+Current quote access requires a Massive plan that includes US stock quote history and permits the intended processing and storage. A public state branch also requires redistribution rights. Orders can queue before the feed is connected. They expire after seven days without an eligible fill. View the queue, fill timestamps, cash, and positions in **Activity → Paper orders**. All orders stay inside SignalDesk's simulator.
+
+For a local submission, run `python -m signaldesk analyze --paper-side buy --paper-symbol TTWO --paper-id your-unique-order-id`. The local worker processes pending orders on subsequent checks.

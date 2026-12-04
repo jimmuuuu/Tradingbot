@@ -281,6 +281,25 @@ export function signalsView(state, filters) {
     </div>`;
 }
 
+function paperOrders(paper, scheduler) {
+  const {orders = [], positions = {}, cash, feed_configured} = paper || {};
+  const controls = scheduler === "github" ? link(
+    "https://github.com/jimmuuuu/Tradingbot/actions/workflows/analysis.yml", "Open analysis workflow") : "";
+  return `<section class="panel" id="paper-orders">
+    ${panelHead("Paper orders","market",tag(feed_configured ? "Quote feed configured" : "Awaiting quote feed", feed_configured ? "blue" : "gold"))}
+    <div class="rows body-pad">
+      <p class="panel-sub">Virtual cash ${money(Number(cash ?? 10000))} · ${Object.entries(positions).map(([symbol,shares]) =>
+        `${escape(symbol)} × ${shares}`).join(", ") || "No open positions"}</p>
+      ${orders.map(order => `<div class="row"><div class="row-body">
+        <p class="row-title">${escape(order.symbol)} · ${escape(order.side)} 1 share</p>
+        <p class="row-sub">Order ${escape(order.id)} · ${clock(order.submitted,true)}
+        ${order.price ? ` · Fill ${money(Number(order.price))} · ${clock(new Date(Number(BigInt(order.quote_ns) / 1000000n)).toISOString(),true)}` : ""}
+        ${order.reason ? ` · ${escape(order.reason)}` : ""}</p></div>
+        ${tag(order.status,order.status === "Filled" ? "green" : "gold")}</div>`).join("") || '<p class="panel-sub">No paper orders yet.</p>'}
+      ${controls}
+    </div></section>`;
+}
+
 export function activityView(state) {
   const {activity,runs,alerts,system,assets} = state;
   const newest = runs[0];
@@ -312,6 +331,7 @@ export function activityView(state) {
         <span class="symbol">${escape(item.symbol || "Agent")}</span><span class="log-message">${escape(item.message)}</span></div>`).join("")
         : '<p class="panel-sub">The next run will add log entries.</p>'}</div>
     </section>
+    ${paperOrders(state.paper,system.scheduler)}
     <section class="panel">${panelHead("Notifications","bell",tag(system.webhook ? "Webhook enabled" : "In app"))}
       <div class="rows body-pad">${alerts.length ? alerts.map(alert => `<div class="row"><div class="row-body">
         <p class="row-title">${escape(alert.payload.symbol)} · ${escape(alert.payload.pattern)}</p>
