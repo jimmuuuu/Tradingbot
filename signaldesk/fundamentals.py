@@ -1,7 +1,10 @@
 """Retrieve published sources and distinguish issuer facts from projections."""
 from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
+import gzip
 from html import unescape
+import json
 import re
 from urllib.parse import urlsplit
 
@@ -9,12 +12,16 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
 from .assessment import finite_number
+from .config import ROOT
 from .market import ET, UTC, iso, local_date
 from .providers import Http, MassiveProvider, SourceError
 
 SEC_COMPANIES = "https://www.sec.gov/files/company_tickers.json"
 BLS_CALENDAR = "https://www.bls.gov/schedule/news_release/bls.ics"
 BLS_PAGE = "https://www.bls.gov/schedule/"
+BEA_SCHEDULE = "https://www.bea.gov/news/schedule"
+FED_CALENDAR = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+RESEARCH_AGENT = "SignalDesk Research (https://github.com/jimmuuuu/Tradingbot)"
 TTWO_IR = "https://ir.take2games.com"
 PEERS = {"TTWO": "EA", "NVDA": "AMD", "AMD": "NVDA"}
 SEC_FORMS = {"8-K", "10-Q", "10-K", "6-K", "20-F"}
@@ -91,6 +98,90 @@ def bls_events(raw, now):
             result.append({"title": title.group(1).strip(), "date": local_date(moment).isoformat(),
                            "time": iso(moment), "url": BLS_PAGE, "source": "U.S. Bureau of Labor Statistics"})
     return sorted(result, key=lambda item: item["time"])[:8]
+
+
+
+@lru_cache(maxsize=1)
+def bundled_directory():
+    with gzip.open(ROOT / "sample" / "sec-directory.json.gz", "rt", encoding="utf-8") as file:
+        return json.load(file)
+
+
+@lru_cache(maxsize=1)
+def bundled_research():
+    return json.loads((ROOT / "sample" / "official-fallback.json").read_text(encoding="utf-8"))
+
+
+def issuer_filings(raw, today):
+    try:
+        document = ElementTree.fromstring(raw)
+    except (ElementTree.ParseError, DefusedXmlException, ValueError):
+        raise SourceError("Take-Two's filing feed returned invalid RSS.") from None
+    result = []
+    for item in document.findall("./channel/item"):
+        label = clean(item.findtext("title"), 180)
+        form, _, title = label.partition(": ")
+        url = safe_url(item.findtext("link"))
+        try:
+            day = datetime.strptime(item.findtext("pubDate", ""), "%m/%d/%y").date()
+        except ValueError:
+            continue
+        if form in SEC_FORMS and url and 0 <= (today - day).days <= 210:
+            result.append({"title": title or form, "form": form, "date": day.isoformat(),
+                           "source": "Take-Two IR · SEC filing copy", "url": url})
+    return sorted(result, key=lambda row: row["date"], reverse=True)[:10]
+
+
+def bea_events(raw, now):
+    page = raw.decode("utf-8", "replace")
+    year = re.search(r'<th[^>]+id="view-field-scheduled-release-date-1-table-column"[^>]*>Year (20\d{2})<', page)
+    if year is None:
+        raise SourceError("The BEA schedule format was unavailable.")
+    selected = []
+    for row in re.findall(r"<tr[^>]+scheduled-releases-type-press[^>]*>(.*?)</tr>", page, re.S):
+        day = re.search(r'<div class="release-date">(.*?)</div>', row, re.S)
+        time = re.search(r'<small class="text-muted">(.*?)</small>', row, re.S)
+        title = re.search(r'<td class="release-title[^"]*"[^>]*>(.*?)</td>', row, re.S)
+        if not day or not time or not title:
+            continue
+        title = clean(title.group(1), 175)
+        if not title.startswith(("GDP", "Gross Domestic Product", "Personal Income and Outlays")):
+            continue
+        try:
+            stamp = f"{year.group(1)} {clean(day.group(1))} {clean(time.group(1))}"
+            moment = datetime.strptime(stamp, "%Y %B %d %I:%M %p").replace(tzinfo=ET)
+        except ValueError:
+            continue
+        if now <= moment <= now + timedelta(days=45):
+            selected.append({"title": title, "date": local_date(moment).isoformat(), "time": iso(moment),
+                             "url": BEA_SCHEDULE, "source": "U.S. Bureau of Economic Analysis"})
+    return selected
+
+
+def fed_events(raw, today):
+    page = raw.decode("utf-8", "replace")
+    sections = re.split(r"(20\d{2}) FOMC Meetings", page)
+    if len(sections) < 3:
+        raise SourceError("The FOMC calendar format was unavailable.")
+    result = []
+    for year, section in zip(sections[1::2], sections[2::2]):
+        if int(year) not in (today.year, today.year + 1):
+            continue
+        meetings = re.findall(
+            r'class="[^"]*fomc-meeting__month[^"]*"[^>]*>(.*?)</div>.*?'
+            r'class="[^"]*fomc-meeting__date[^"]*"[^>]*>(.*?)</div>', section, re.S)
+        for month, days in meetings:
+            ending_days = re.findall(r"\d{1,2}", clean(days))
+            if not ending_days:
+                continue
+            try:
+                day = datetime.strptime(f"{year} {clean(month)} {ending_days[-1]}", "%Y %B %d").date()
+            except ValueError:
+                continue
+            if 0 <= (day - today).days <= 45:
+                result.append({"title": "FOMC meeting conclusion", "date": day.isoformat(), "time": None,
+                               "url": FED_CALENDAR, "source": "Federal Reserve"})
+    return result
 
 
 def sec_url(cik, accession, document):
@@ -272,14 +363,17 @@ def research(settings, cache, symbol, now, provider=None, http=None):
     headers = {"User-Agent": settings.sec_agent}
     statuses = {}
 
-    def source(name, key, minutes, fetch, empty):
-        return cached_source(cache, name, key, minutes, fetch, empty, now, statuses)
+    def source(name, key, minutes, fetch, empty, fallback_at=None):
+        return cached_source(cache, name, key, minutes, fetch, empty, now, statuses, fallback_at)
+
+    fallback = bundled_research()
+    directory = bundled_directory()
 
     companies = source("SEC ticker directory", "sec:companies", 1440,
                        lambda: {entry["ticker"]: {"cik": str(entry["cik_str"]).zfill(10),
                                                 "name": entry["title"]}
                                 for entry in http.json(SEC_COMPANIES, "SEC ticker directory", headers).values()},
-                       {})
+                       directory["tickers"], directory["as_of"])
     issuer = companies.get(symbol) or companies.get(symbol.replace(".", "-"), {})
     cik = issuer.get("cik")
     filings, figures, industry = [], [], ""
@@ -289,16 +383,23 @@ def research(settings, cache, symbol, now, provider=None, http=None):
                                         "SEC submissions", headers), {})
         filings = filings_from(data, cik, today)
         industry = clean(data.get("sicDescription"), 90)
+        local_figures = [item for item in fallback.get(symbol, {}).get("figures", [])
+                         if date.fromisoformat(item["filed"]) <= today]
         figures = source("SEC financials", f"sec:financials:{cik}", 360,
                          lambda: reported_results(http.json(
                              f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json",
-                             "SEC financials", headers), filings, today), [])
+                             "SEC financials", headers), filings, today), local_figures,
+                         fallback["checked_at"] if local_figures else None)
     else:
         statuses["SEC filings"] = {"state": "limited", "message": "No SEC issuer record was found."}
 
     news, upcoming, earnings, guidance, industry_news = [], [], [], [], []
     issuer_guidance = None
     if symbol == "TTWO":
+        if not filings:
+            filings = source("Issuer filing feed", "ir:ttwo:filings", 180,
+                             lambda: issuer_filings(http.read(TTWO_IR + "/rss/sec-filings.xml?items=15",
+                                                              "Take-Two filing feed"), today), [])
         news = source("Take-Two investor relations", "ir:ttwo:news", 90,
                       lambda: rss_items(http.read(TTWO_IR + "/rss/news-releases.xml?items=15",
                                                   "Take-Two IR news"), "Take-Two investor relations"), [])
@@ -329,9 +430,19 @@ def research(settings, cache, symbol, now, provider=None, http=None):
                                      lambda: provider.guidance(symbol, today), [])
             guidance = vendor_guidance(latest_guidance, today)
 
-    macro = source("Economic calendar", "bls:events", 240,
-                   lambda: bls_events(http.read(BLS_CALENDAR, "BLS calendar"), now), [])
-    macro = [event for event in macro if parse_stamp(event["time"]) >= now]
+    macro = source("BLS release calendar", "bls:events", 240,
+                   lambda: bls_events(http.read(BLS_CALENDAR, "BLS calendar"), now),
+                   fallback["bls"], fallback["checked_at"])
+    macro = list(macro) + source("BEA release calendar", "bea:events", 240,
+                               lambda: bea_events(http.read(BEA_SCHEDULE, "BEA release schedule",
+                                                           {"User-Agent": RESEARCH_AGENT}), now), [])
+    macro += source("Federal Reserve calendar", "fed:events", 240,
+                    lambda: fed_events(http.read(FED_CALENDAR, "FOMC calendar",
+                                                {"User-Agent": RESEARCH_AGENT}), today), [])
+    macro = sorted((event for event in macro
+                    if date.fromisoformat(event["date"]) >= today
+                    and (event["time"] is None or parse_stamp(event["time"]) >= now)),
+                   key=lambda event: (event["date"], event["time"] or ""))
     upcoming = sorted(upcoming, key=lambda item: (item["date"], item["projected"],
                                                  item["source"] != "Take-Two investor relations"))
     upcoming_event = upcoming[0] if upcoming else None
@@ -354,7 +465,7 @@ def research(settings, cache, symbol, now, provider=None, http=None):
     }
 
 
-def cached_source(cache, name, key, minutes, fetch, empty, now, statuses):
+def cached_source(cache, name, key, minutes, fetch, empty, now, statuses, fallback_at=None):
     stored = cache.cached(key)
     if stored and (now - parse_stamp(stored[0])).total_seconds() / 60 < minutes:
         statuses[name] = {"state": "ok", "checked_at": stored[0]}
@@ -364,7 +475,9 @@ def cached_source(cache, name, key, minutes, fetch, empty, now, statuses):
         cache.set_cache(key, iso(now), value)
     except (SourceError, KeyError, TypeError, AttributeError, ValueError) as error:
         message = str(error) if isinstance(error, SourceError) else f"{name} format was unavailable."
-        statuses[name] = {"state": "cached" if stored else "unavailable", "message": message}
+        checked = stored[0] if stored else fallback_at
+        statuses[name] = {"state": "cached" if checked else "unavailable", "message": message,
+                          "checked_at": checked}
         return stored[1] if stored else empty
     statuses[name] = {"state": "ok", "checked_at": iso(now)}
     return value

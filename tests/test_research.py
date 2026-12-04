@@ -67,3 +67,46 @@ def test_reporting_speculation_and_projected_earnings_are_separate():
     assert actual[0]["actual_eps"] == 1.1
     assert safe_url("javascript:alert(1)") is None
     assert safe_url("https://name@example.com/") is None
+
+
+def test_bea_and_fed_supply_independent_economic_calendar():
+    from signaldesk.fundamentals import bea_events, fed_events
+
+    now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+    bea = b"""<th id="view-field-scheduled-release-date-1-table-column">Year 2026</th>
+       <tr class="scheduled-releases-type-press"><td><div class="release-date">December 23</div>
+       <small class="text-muted">8:30 AM</small></td><td class="release-title more">GDP (Third Estimate)</td></tr>"""
+    meeting = b"""<h4><a>2026 FOMC Meetings</a></h4>
+      <div class="fomc-meeting__month"><strong>December</strong></div>
+      <div class="fomc-meeting__date">8-9*</div>"""
+    assert bea_events(bea, now)[0]["time"] == "2026-12-23T13:30:00+00:00"
+    result = fed_events(meeting, now.date())[0]
+    assert result["date"] == "2026-12-09"
+    assert result["time"] is None
+
+
+def test_government_feed_failure_keeps_dated_official_fallback(tmp_path):
+    from signaldesk.config import Settings
+    from signaldesk.fundamentals import research
+    from signaldesk.storage import Store
+
+    class BlockedSources:
+        def json(self, *args):
+            raise SourceError("Source returned HTTP 403.")
+
+        def read(self, url, *args):
+            if url.endswith("/rss/sec-filings.xml?items=15"):
+                return b"""<rss><channel><item><title>10-Q: Quarterly report</title>
+                <pubDate>11/09/26</pubDate><link>https://ir.take2games.com/filing</link>
+                </item></channel></rss>"""
+            raise SourceError("Source returned HTTP 403.")
+
+    settings = Settings(tmp_path / "fallback.sqlite")
+    view = research(settings, Store(settings.database),"TTWO",
+                    datetime(2026,12,4,tzinfo=timezone.utc),http=BlockedSources())
+    assert view["sources"]["SEC ticker directory"]["state"] == "cached"
+    assert view["sources"]["SEC financials"]["checked_at"].startswith("2026-12-04")
+    assert view["sources"]["Issuer filing feed"]["state"] == "ok"
+    assert view["filings"][0]["form"] == "10-Q"
+    assert view["figures"][0]["label"] == "Revenue"
+    assert view["events"][0]["source"] == "U.S. Bureau of Labor Statistics"

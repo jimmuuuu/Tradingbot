@@ -135,7 +135,7 @@ def analyze_symbol(store, settings, entry, provider, benchmarks, expected, start
     symbol = entry["symbol"]
     previous = store.asset(symbol) or {}
     context = {} if offline else research(settings, store, symbol, started, provider)
-    view = {"symbol": symbol, "name": context.get("company") or previous.get("name") or ARCHIVE_NAMES.get(symbol) or symbol,
+    view = {"symbol": symbol, "name": ARCHIVE_NAMES.get(symbol) or context.get("company") or previous.get("name") or symbol,
             "checked_at": iso(started), "research": context, "prices": None,
             "indicators": None, "assessment": None, "candidate": None}
     try:

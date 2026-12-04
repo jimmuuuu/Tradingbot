@@ -206,7 +206,7 @@ function macro(asset) {
         <p class="row-sub">20-session price change · ${readableDate(item.session,true)}</p></div>
         <span class="row-date ${direction(item.return_20)}">${pct(item.return_20)}</span></div>`).join("")}
       ${(data.events || []).slice(0,4).map(item => `<div class="row"><div class="row-body"><p class="row-title">${link(item.url,item.title,"row-title")}</p>
-        <p class="row-sub">BLS · ${clock(item.time,true)}</p></div></div>`).join("")}
+        <p class="row-sub">${escape(item.source)} · ${item.time ? clock(item.time,true) : readableDate(item.date,true)}</p></div></div>`).join("")}
       ${!market.length && !data.events?.length ? '<p class="panel-sub">Market benchmarks and economic releases are pending.</p>' : ""}
     </div></section>`;
 }
@@ -301,7 +301,7 @@ export function activityView(state) {
       <section class="panel">${panelHead("Source coverage","globe")}
         <div class="rows body-pad"><div class="row"><span class="row-title">Daily price feed</span>${tag(system.provider || "Pending",system.provider === "Massive" ? "blue" : "gold")}</div>
         ${Object.entries(allSources).map(([name,value]) => `<div class="row"><div class="row-body"><p class="row-title">${escape(name)}</p>
-          ${value.message ? `<p class="row-sub">${escape(value.message)}</p>` : ""}</div>
+          ${value.message ? `<p class="row-sub">${escape(value.message)}${value.checked_at ? ` Cached ${readableDate(value.checked_at,true)}.` : ""}</p>` : ""}</div>
           ${tag(value.state === "ok" ? "Ready" : value.state, value.state === "ok" ? "green" : "gold")}</div>`).join("")}</div>
       </section>
     </div>

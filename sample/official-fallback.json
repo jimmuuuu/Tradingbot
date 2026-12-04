@@ -1,0 +1,43 @@
+{
+  "checked_at": "2026-12-04T17:04:08+00:00",
+  "TTWO": {
+    "figures": [
+      {
+        "label": "Revenue",
+        "value": 1497000000,
+        "prior_year": 1773800000,
+        "yoy": -0.15604915999548996,
+        "period_end": "2026-09-30",
+        "filed": "2026-11-09",
+        "url": "https://www.sec.gov/Archives/edgar/data/946581/000162828026072254/ttwo-20260930.htm",
+        "source": "SEC EDGAR"
+      },
+      {
+        "label": "Diluted EPS",
+        "value": -0.29,
+        "prior_year": -0.73,
+        "yoy": null,
+        "period_end": "2026-09-30",
+        "filed": "2026-11-09",
+        "url": "https://www.sec.gov/Archives/edgar/data/946581/000162828026072254/ttwo-20260930.htm",
+        "source": "SEC EDGAR"
+      }
+    ]
+  },
+  "bls": [
+    {
+      "title": "Consumer Price Index",
+      "date": "2026-12-10",
+      "time": "2026-12-10T13:30:00+00:00",
+      "url": "https://www.bls.gov/schedule/",
+      "source": "U.S. Bureau of Labor Statistics"
+    },
+    {
+      "title": "Producer Price Index",
+      "date": "2026-12-15",
+      "time": "2026-12-15T13:30:00+00:00",
+      "url": "https://www.bls.gov/schedule/",
+      "source": "U.S. Bureau of Labor Statistics"
+    }
+  ]
+}
