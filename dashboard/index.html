@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0f15">
+  <meta name="description" content="SignalDesk stock research, daily price patterns, and paper signals.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; base-uri 'none'; form-action 'self'">
+  <title>SignalDesk · Market Research</title>
+  <link rel="stylesheet" href="./assets/site.css">
+  <script type="module" src="./assets/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to research</a>
+  <header class="topbar">
+    <a class="brand" href="#overview" aria-label="SignalDesk overview">
+      <span class="brand-mark"><i class="icon i-pulse" aria-hidden="true"></i></span>
+      <span>Signal<span class="brand-accent">Desk</span></span>
+    </a>
+    <nav class="top-nav" aria-label="Dashboard views">
+      <a href="#overview" data-view="overview"><i class="icon i-overview" aria-hidden="true"></i><span>Overview</span></a>
+      <a href="#signals" data-view="signals"><i class="icon i-market" aria-hidden="true"></i><span>Signals</span></a>
+      <a href="#activity" data-view="activity"><i class="icon i-activity" aria-hidden="true"></i><span>Activity</span></a>
+    </nav>
+    <div class="top-tools">
+      <span class="top-status" id="top-status">Connecting</span>
+      <button class="icon-button settings-button" type="button" data-action="settings" aria-label="Settings" title="Settings">
+        <i class="icon i-gear" aria-hidden="true"></i>
+      </button>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Watchlist and feed status" id="sidebar"></aside>
+    <main id="main" tabindex="-1"><div class="initial" role="status">Loading market research…</div></main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript>Enable JavaScript to use the SignalDesk dashboard.</noscript>
+</body>
+</html>

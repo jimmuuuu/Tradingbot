@@ -1,0 +1,5 @@
+{
+  "stocks": [
+    {"symbol": "TTWO", "enabled": true, "interval_minutes": 60}
+  ]
+}

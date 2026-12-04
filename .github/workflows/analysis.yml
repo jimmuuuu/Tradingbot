@@ -1,0 +1,111 @@
+name: Analyze watchlist
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'config/watchlist.json'
+      - 'signaldesk/**'
+      - '.github/workflows/analysis.yml'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Analyze all enabled stocks now
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: signaldesk-state-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SIGNALDESK_SCHEDULER: github
+      REPO_PRIVATE: ${{ github.event.repository.private }}
+      ALLOW_LICENSED_REDISTRIBUTION: ${{ vars.ALLOW_LICENSED_REDISTRIBUTION }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Restore durable state
+        shell: bash
+        run: |
+          set -euo pipefail
+          state_dir="$RUNNER_TEMP/signaldesk-state"
+          live_dir="$RUNNER_TEMP/signaldesk-run"
+          mkdir -p "$live_dir"
+          remote_ref="$(git ls-remote origin refs/heads/agent-state)"
+          if [[ -n "$remote_ref" ]]; then
+            git fetch --depth=1 origin refs/heads/agent-state:refs/remotes/origin/agent-state
+            git worktree add --detach "$state_dir" refs/remotes/origin/agent-state
+            if [[ -f "$state_dir/LICENSED_DATA" && "$REPO_PRIVATE" != true && "$ALLOW_LICENSED_REDISTRIBUTION" != true ]]; then
+              echo "::error::This state branch has been used for licensed data. Review the license and repository access."
+              exit 1
+            fi
+            cp "$state_dir/signaldesk.sqlite" "$live_dir/live.sqlite"
+          else
+            git worktree add --detach "$state_dir" HEAD
+            git -C "$state_dir" switch --orphan agent-state
+          fi
+          printf 'STATE_DIR=%s\nLIVE_DIR=%s\n' "$state_dir" "$live_dir" >> "$GITHUB_ENV"
+      - name: Run due checks
+        id: check
+        shell: bash
+        env:
+          MASSIVE_API_KEY: ${{ (github.event.repository.private || vars.ALLOW_LICENSED_REDISTRIBUTION == 'true') && secrets.MASSIVE_API_KEY || '' }}
+          MASSIVE_EOD_LAG_MINUTES: ${{ vars.MASSIVE_EOD_LAG_MINUTES }}
+          MASSIVE_EARNINGS: ${{ vars.MASSIVE_EARNINGS }}
+          MASSIVE_GUIDANCE: ${{ vars.MASSIVE_GUIDANCE }}
+          SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
+          SIGNAL_WEBHOOK_URL: ${{ secrets.SIGNAL_WEBHOOK_URL }}
+          SIGNAL_WEBHOOK_TOKEN: ${{ secrets.SIGNAL_WEBHOOK_TOKEN }}
+          FORCE_CHECK: ${{ github.event_name == 'push' || inputs.force == true }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$FORCE_CHECK" == true ]]; then args+=(--force); fi
+          status=0
+          python -m signaldesk --db "$LIVE_DIR/live.sqlite" analyze --sync-config "${args[@]}" \
+            --snapshot "$LIVE_DIR/snapshot.json" --backup "$LIVE_DIR/signaldesk.sqlite" || status=$?
+          if (( status != 0 && status != 2 )); then exit "$status"; fi
+          test -s "$LIVE_DIR/snapshot.json"
+          test -s "$LIVE_DIR/signaldesk.sqlite"
+          if [[ -n "$MASSIVE_API_KEY" ]]; then touch "$STATE_DIR/LICENSED_DATA"; fi
+          printf 'result=%s\n' "$status" >> "$GITHUB_OUTPUT"
+      - name: Save analysis records
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp "$LIVE_DIR/snapshot.json" "$LIVE_DIR/signaldesk.sqlite" "$STATE_DIR/"
+          touch "$STATE_DIR/.nojekyll"
+          git -C "$STATE_DIR" config user.name 'github-actions[bot]'
+          git -C "$STATE_DIR" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$STATE_DIR" add -- snapshot.json .nojekyll
+          git -C "$STATE_DIR" add -f -- signaldesk.sqlite
+          if [[ -f "$STATE_DIR/LICENSED_DATA" ]]; then git -C "$STATE_DIR" add -- LICENSED_DATA; fi
+          if ! git -C "$STATE_DIR" diff --cached --quiet; then
+            git -C "$STATE_DIR" commit -m "Update SignalDesk analysis records"
+            git -C "$STATE_DIR" push origin HEAD:refs/heads/agent-state
+          fi
+      - name: Report check status
+        shell: bash
+        env:
+          ANALYSIS_RESULT: ${{ steps.check.outputs.result }}
+        run: |
+          printf '## SignalDesk analysis\n\nThe dashboard snapshot and database were saved to `agent-state`.\n' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$ANALYSIS_RESULT" == 2 ]]; then
+            echo "::warning::Some price checks did not complete. Review the dashboard activity log."
+          fi
